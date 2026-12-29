@@ -490,3 +490,65 @@ def test_check_skill_links_ignores_placeholders_wildcards_and_dirs(tmp_path):
         encoding="utf-8",
     )
     assert ci_checks.check_skill_links(skill_dir) == []
+
+
+def _write_complete_eval(skill_dir, name="case"):
+    case = skill_dir / "evals" / name
+    (case / "graders").mkdir(parents=True)
+    (case / "files" / "app").mkdir(parents=True)
+    (case / "case.yaml").write_text("id: case\n", encoding="utf-8")
+    (case / "prompt.md").write_text("Audit the app.\n", encoding="utf-8")
+    (case / "graders" / "01.md").write_text("Find the bug.\n", encoding="utf-8")
+    (case / "files" / "app" / "server.js").write_text("console.log(1);\n", encoding="utf-8")
+    return case
+
+
+def test_stack_docs_registered_ok_and_orphan(tmp_path):
+    skill_dir = tmp_path / "fullstack-audit"
+    (skill_dir / "references" / "stacks").mkdir(parents=True)
+    (skill_dir / "references" / "stacks" / "python-web.md").write_text("# Py\n", encoding="utf-8")
+    (skill_dir / "SKILL.md").write_text(
+        "Load `references/stacks/python-web.md`.\n",
+        encoding="utf-8",
+    )
+    assert ci_checks.check_stack_docs_registered(skill_dir) == []
+
+    (skill_dir / "references" / "stacks" / "orphan.md").write_text("# Orphan\n", encoding="utf-8")
+    problems = ci_checks.check_stack_docs_registered(skill_dir)
+    assert any("orphan.md" in problem for problem in problems)
+
+
+def test_reference_links_ok_and_broken(tmp_path):
+    skill_dir = tmp_path / "fullstack-audit"
+    (skill_dir / "references" / "stacks").mkdir(parents=True)
+    (skill_dir / "scripts").mkdir(parents=True)
+    (skill_dir / "references" / "verification-and-severity.md").write_text("# V\n", encoding="utf-8")
+    (skill_dir / "scripts" / "browser_check.mjs").write_text("export {}\n", encoding="utf-8")
+    (skill_dir / "references" / "security-checklist.md").write_text(
+        "See `verification-and-severity.md` and `scripts/browser_check.mjs`.\n"
+        "Example only: `../package.json`.\n",
+        encoding="utf-8",
+    )
+    assert ci_checks.check_reference_links(skill_dir) == []
+
+    (skill_dir / "references" / "security-checklist.md").write_text(
+        "See `missing-sibling.md` and [gone](../references/nope.md).\n",
+        encoding="utf-8",
+    )
+    problems = ci_checks.check_reference_links(skill_dir)
+    assert any("missing-sibling.md" in problem for problem in problems)
+    assert any("nope.md" in problem for problem in problems)
+
+
+def test_eval_cases_ok_and_incomplete(tmp_path):
+    skill_dir = tmp_path / "fullstack-audit"
+    _write_complete_eval(skill_dir)
+    assert ci_checks.check_eval_cases(skill_dir) == []
+
+    broken = skill_dir / "evals" / "broken"
+    broken.mkdir(parents=True)
+    problems = ci_checks.check_eval_cases(skill_dir)
+    assert any("broken" in problem and "case.yaml" in problem for problem in problems)
+    assert any("broken" in problem and "prompt.md" in problem for problem in problems)
+    assert any("broken" in problem and "graders" in problem for problem in problems)
+    assert any("broken" in problem and "files" in problem for problem in problems)

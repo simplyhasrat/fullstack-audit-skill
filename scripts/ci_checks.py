@@ -310,10 +310,99 @@ def check_skill_links(skill_dir=SKILL_DIR):
     return problems
 
 
+_MD_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
+_CITED_PATH_RE = re.compile(
+    r"(?:<skill-dir>/)?((?:references|scripts)/[^\s`'\"),:;]+|(?<![A-Za-z0-9_./-])[A-Za-z0-9_-]+\.md(?![A-Za-z0-9_]))"
+)
+
+
+def _inside_skill(path, skill_dir):
+    try:
+        return path.resolve().is_relative_to(skill_dir.resolve())
+    except OSError:
+        return False
+
+
+def check_stack_docs_registered(skill_dir=SKILL_DIR):
+    """Every references/stacks/*.md file must be cited in SKILL.md."""
+    skill_md = skill_dir / "SKILL.md"
+    stacks_dir = skill_dir / "references" / "stacks"
+    if not skill_md.is_file():
+        return [f"{skill_md} is missing"]
+    if not stacks_dir.is_dir():
+        return [f"{stacks_dir} is missing"]
+    text = skill_md.read_text(encoding="utf-8")
+    problems = []
+    for path in sorted(stacks_dir.glob("*.md")):
+        cited = f"references/stacks/{path.name}"
+        if cited not in text and path.name not in text:
+            problems.append(f"orphan stack doc not registered in SKILL.md: {cited}")
+    return problems
+
+
+def check_reference_links(skill_dir=SKILL_DIR):
+    """Verify local links and cited paths inside references/**/*.md resolve."""
+    references = skill_dir / "references"
+    if not references.is_dir():
+        return [f"{references} is missing"]
+    problems = []
+    for md_path in sorted(references.rglob("*.md")):
+        text = md_path.read_text(encoding="utf-8")
+        candidates = []
+        for match in _MD_LINK_RE.finditer(text):
+            target = match.group(1)
+            if "://" in target or target.startswith(("mailto:", "#")):
+                continue
+            candidates.append(target.split("#", 1)[0])
+        for match in _CITED_PATH_RE.finditer(text):
+            candidates.append(match.group(1))
+        for raw in dict.fromkeys(candidates):
+            if not raw or raw.endswith("/") or any(ch in raw for ch in "<>*?"):
+                continue
+            if raw.startswith(("references/", "scripts/")):
+                target = (skill_dir / raw).resolve()
+            else:
+                target = (md_path.parent / raw).resolve()
+            rel = md_path.relative_to(skill_dir).as_posix()
+            if not _inside_skill(target, skill_dir):
+                problems.append(f"{rel} references path outside skill: {raw}")
+            elif not target.exists():
+                problems.append(f"{rel} references missing path: {raw}")
+    return problems
+
+
+def check_eval_cases(skill_dir=SKILL_DIR):
+    """Every eval directory needs case.yaml, prompt.md, a grader, and an app."""
+    evals = skill_dir / "evals"
+    if not evals.is_dir():
+        return [f"{evals} is missing"]
+    problems = []
+    cases = [path for path in sorted(evals.iterdir()) if path.is_dir()]
+    if not cases:
+        return ["no eval cases found under fullstack-audit/evals/"]
+    for case in cases:
+        rel = case.relative_to(skill_dir).as_posix()
+        if not (case / "case.yaml").is_file():
+            problems.append(f"{rel} is missing case.yaml")
+        if not (case / "prompt.md").is_file():
+            problems.append(f"{rel} is missing prompt.md")
+        graders = list((case / "graders").glob("*.md")) if (case / "graders").is_dir() else []
+        if not graders:
+            problems.append(f"{rel} is missing graders/*.md")
+        files_dir = case / "files"
+        apps = [path for path in files_dir.iterdir() if path.is_dir()] if files_dir.is_dir() else []
+        if not apps:
+            problems.append(f"{rel} is missing files/* app")
+    return problems
+
+
 def main():
     checks = [
         ("SKILL.md frontmatter", check_frontmatter),
         ("SKILL.md local links", check_skill_links),
+        ("stack docs registered", check_stack_docs_registered),
+        ("reference internal links", check_reference_links),
+        ("eval case structure", check_eval_cases),
         (".skill package sync", check_skill_sync),
         ("recon.py smoke test", smoke_recon),
     ]
